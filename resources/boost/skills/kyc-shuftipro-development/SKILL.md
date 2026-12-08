@@ -20,7 +20,10 @@ src/
 │   └── ShuftiProDriver.php            — KycDriverInterface implementation
 ├── DTOs/
 │   ├── ShuftiProRequest.php           — API request DTO
-│   └── ShuftiProResponse.php          — API response DTO
+│   ├── ShuftiProResponse.php          — API response DTO (hosted flow, webhook)
+│   └── ShuftiProResult.php            — Result of a ShuftiProApi call
+├── Facades/
+│   └── ShuftiProApi.php               — Facade over ShuftiProApiService
 ├── Exceptions/
 │   └── ShuftiProException.php         — ShuftiPro-specific exceptions
 ├── Providers/
@@ -37,6 +40,7 @@ src/
 
 Use this skill when:
 - Creating or modifying ShuftiPro verification integrations
+- Calling ShuftiPro's API directly through the `ShuftiProApi` facade (ID, face, address, AML, crypto wallet, status, delete, account info)
 - Working with ShuftiPro journey-based verification flows
 - Handling ShuftiPro webhook events
 - Configuring `shuftipro.php`
@@ -109,6 +113,58 @@ $response = $apiService->createJourneyVerification(
     journeyId: config('shuftipro.idv_journeys.default_journey_id'),
 );
 ```
+
+## ShuftiProApi Facade (Direct API)
+
+`Asciisd\KycShuftiPro\Facades\ShuftiProApi` (alias `ShuftiProApi`) resolves `ShuftiProApiService`. Use it when the application collects the proofs itself or needs an API operation outside the hosted journey. It only talks to ShuftiPro and saves nothing.
+
+```php
+$result = ShuftiProApi::verifyId($front, $back, aml: true, options: ['country' => 'EG']);
+
+if ($result->accepted()) {
+    $result->data('document');
+}
+
+Kyc::updateStatusFromResponse($user, $result->toKycResponse());   // save it, when wanted
+```
+
+| Method | Returns |
+|--------|---------|
+| `verifyId($front, $back = null, bool $aml = false, array $options = [])` | `ShuftiProResult` |
+| `verifyFace($selfie, array $options = [])` | `ShuftiProResult` |
+| `verifyIdWithFace($front, $back, $selfie, bool $aml = false, array $options = [])` | `ShuftiProResult` |
+| `verifyAddress($proof, string $fullAddress, array $options = [])` | `ShuftiProResult` |
+| `screenAml(string $firstName, ?string $lastName = null, ?string $dob = null, array $settings = [], array $options = [])` | `ShuftiProResult` |
+| `screenWallet(string $addressOrEntity, array $settings = [], array $options = [])` | `ShuftiProResult` |
+| `verify(array $services, array $options = [])` | `ShuftiProResult` |
+| `status(string $reference, bool $withImages = false)` | `ShuftiProResult` |
+| `delete(string $reference, string $comment)` | `ShuftiProResult` |
+| `accountInfo()`, `resendCallback($reference, $event)`, `fraudSignals($reference, bool $detailed = false)` | `array` |
+| `accessToken()`, `downloadProof(string $proofUrl, ?string $accessToken = null)`, `encodeProof($file)` | `string` |
+
+Rules:
+
+- **Images** are an `SplFileInfo` (an `UploadedFile`), a file path or a `data:` URI. Never raw bytes, and never a path taken from user input.
+- **`$options`** are top-level request parameters (`reference`, `email`, `country`, `language`, `callback_url`, `ttl`, ...). **`$settings`** are merged into `background_checks` (`filters`, `match_score`, `ongoing`, ...).
+- **A new ShuftiPro product** goes through `verify()` first. Add a named method only once its request and response are confirmed.
+- **`verify()` rejects** an empty service list, a service that is not an array, and a service named `reference`, `callback_url`, `redirect_url`, `email`, `country` or `language`. Keep that check: it stops a caller's array from replacing the callback or reference.
+- **Read results from `ShuftiProResult`** (`accepted()`, `declined()`, `pending()`, `data()`, `declinedReason()`, `raw`). `ShuftiProResponse::$success` is false for `verification.accepted`; do not use it for new code.
+- **Logging**: these calls log only the reference, the service names and the resulting event. Never log a service array or `$options`. The webhook still logs the whole callback payload.
+- **`downloadProof()`** sends the access token only to an `https` address on `shuftipro.com` and sends no Basic auth. Keep both: proof URLs arrive in payloads.
+- **Every call is billed**; `$aml` is off by default because AML is billed separately.
+- **The callback saves the result too**, so if the caller also saves it, status listeners can run twice; keep them idempotent.
+- **A timeout throws Laravel's `ConnectionException`**, not `ShuftiProException`. Pass a `reference` so the callback can still be matched.
+- **A selfie the application captured is not a live capture.** Use the hosted journey when liveness matters.
+- **Unconfirmed against the live API**: `aml: true` on an ID check (empty name and date of birth, for ShuftiPro to read from the document) and `screenWallet()` (endpoint assumed; its sample response has no `event`, so read `$result->raw`).
+
+### Offsite Verification Through the Driver
+
+`app(ShuftiProDriver::class)->createOffsiteVerification($user, $services, $options)` sends the same request and returns a `KycVerificationResponse`. It is not on `KycDriverInterface`. Read `event`, not `success`.
+
+### Tests
+
+- Fake with `Http::fake(['*' => ...])` and call `Http::preventStrayRequests()`. The pattern `api.shuftipro.com/*` does not match the bare base URL and lets the request reach the real API.
+- Run `vendor/bin/pest --testsuite=Unit`; plain `vendor/bin/pest` exits early because `tests/Feature` does not exist.
 
 ## ShuftiProDriver
 

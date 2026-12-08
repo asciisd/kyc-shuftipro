@@ -53,6 +53,26 @@ class ShuftiProDriver implements KycDriverInterface
         return $this->convertToKycResponse($response);
     }
 
+    /**
+     * Offsite verification: the host supplies the proofs (ID image, selfie) or the AML data itself.
+     * Not part of KycDriverInterface, so resolve this class to call it.
+     *
+     * @param  array<string, array<string, mixed>>  $services  Shufti Pro service objects keyed by service name
+     * @param  array{country?: string, language?: string, reference?: string}  $options
+     */
+    public function createOffsiteVerification(Model $user, array $services, array $options = []): KycVerificationResponse
+    {
+        $response = $this->apiService->createOffsiteVerification(
+            $user->email,
+            $services,
+            $options['country'] ?? '',
+            $options['language'] ?? 'en',
+            $options['reference'] ?? null,
+        );
+
+        return $this->convertToKycResponse($response);
+    }
+
     public function retrieveVerification(string $reference): KycVerificationResponse
     {
         $withImages = true; // Always retrieve with images for complete data

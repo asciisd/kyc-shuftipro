@@ -5,6 +5,8 @@ ShuftiPro identity verification driver for `asciisd/kyc-core`. Provides hosted j
 ### Key Classes
 
 - `ShuftiProDriver` — Implements `KycDriverInterface`. Supports document verification, face verification, address verification, journey verification, webhook callbacks, and document download.
+- `ShuftiProApi` — Facade over `ShuftiProApiService` for direct API calls: `verifyId()`, `verifyFace()`, `verifyIdWithFace()`, `verifyAddress()`, `screenAml()`, `screenWallet()`, `verify()`, `status()`, `delete()`, `accountInfo()`, `accessToken()`, `resendCallback()`, `fraudSignals()`, `downloadProof()`.
+- `ShuftiProResult` — What those calls return: `accepted()`, `declined()`, `pending()`, `data()`, `declinedReason()`, `raw`, `toKycResponse()`.
 - `ShuftiProApiService` — HTTP client for ShuftiPro API: create verifications, journey verifications, retrieve status.
 - `ShuftiProWebhookService` — Handles incoming webhooks and validates signatures.
 - `ShuftiProDocumentService` — Downloads and stores verification documents to configured storage disk.
@@ -28,6 +30,32 @@ if ($response->hasVerificationUrl()) {
 }
 </code-snippet>
 @endverbatim
+
+### Direct API Calls (ShuftiProApi Facade)
+
+Use the facade when the application collects the proofs itself or needs an API operation outside the hosted journey. Images are an uploaded file, a file path or a `data:` URI. Every call is billed, and the facade saves nothing.
+
+@verbatim
+<code-snippet name="Verify an ID through the facade" lang="php">
+$result = ShuftiProApi::verifyId($request->file('front'), $request->file('back'), aml: true, options: [
+    'country' => 'EG',
+]);
+
+if ($result->accepted()) {
+    $document = $result->data('document');
+} elseif ($result->declined()) {
+    $reason = $result->declinedReason();
+}
+
+// Save it on the user's KYC record, when wanted.
+Kyc::updateStatusFromResponse($user, $result->toKycResponse());
+</code-snippet>
+@endverbatim
+
+- Read results from `ShuftiProResult`, not from `ShuftiProResponse::$success` (false for `verification.accepted`).
+- Never log a service array or the options: they hold identity images and personal data.
+- A selfie the application captured is not a live capture; use the hosted journey when liveness matters.
+- `aml: true` on an ID check and `screenWallet()` are not yet confirmed against the live API.
 
 ### Events (from kyc-core)
 

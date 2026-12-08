@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 1.9.0
+
+### Added
+
+- **`ShuftiProApi` facade** (`Asciisd\KycShuftiPro\Facades\ShuftiProApi`, alias registered automatically) over `ShuftiProApiService`.
+- **Checks**: `verifyId()`, `verifyFace()`, `verifyIdWithFace()`, `verifyAddress()`, `screenAml()` and `screenWallet()`. Images are an uploaded file, a file path or a data URI; the facade builds the base64.
+- **`verify()`**: sends any ShuftiPro services and top-level parameters as given, so products without a named method are reachable.
+- **Endpoints**: `status()`, `delete()`, `accountInfo()`, `accessToken()`, `resendCallback()`, `fraudSignals()` and `downloadProof()`.
+- **`ShuftiProResult`**: `accepted()`, `declined()`, `pending()`, `result()`, `data()`, `additionalData()`, `declinedReason()`, `declinedCodes()`, `verificationUrl()`, `error()`, `raw`, and `toKycResponse()` for `Kyc::updateStatusFromResponse()`.
+- **Offsite verification through the driver**: `ShuftiProDriver::createOffsiteVerification()` and `ShuftiProApiService::createOffsiteVerification()`.
+
+### Changed
+
+- The HTTP call that was repeated in every method of `ShuftiProApiService` is now one private method. Existing methods keep their signatures, messages and log lines.
+- New calls log only the reference, the service names and the resulting event.
+
+### Fixed
+
+- Three tests in `ShuftiProApiServiceTest` faked `api.shuftipro.com/*`, which does not match the bare base URL, so they called the real API and failed. They now fake every request and block stray ones.
+
+### Not yet confirmed against the live API
+
+- `aml: true` on `verifyId()` and `verifyIdWithFace()` (AML from the document's own data in an offsite request).
+- The endpoint and response shape of `screenWallet()`.
+
 ## [1.4.0] - 2024-01-15
 
 ### Added

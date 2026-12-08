@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`ShuftiProApi` facade** (`Asciisd\KycShuftiPro\Facades\ShuftiProApi`, alias registered automatically) over `ShuftiProApiService`.
-- **Checks**: `verifyId()`, `verifyFace()`, `verifyIdWithFace()`, `verifyAddress()`, `screenAml()` and `screenWallet()`. Images are an uploaded file, a file path or a data URI; the facade builds the base64.
+- **Checks**: `verifyId()`, `verifyFace()`, `verifyIdWithFace()`, `verifyAddress()`, `screenAml()` and `screenWallet()`. Images are an uploaded file, a file path or a data URI; the facade builds the base64 (`encodeProof()`).
+- **`'callback_url' => false`** in the options sends no callback, for a partial check that must not reach the KYC webhook.
 - **`verify()`**: sends any ShuftiPro services and top-level parameters as given, so products without a named method are reachable.
 - **Endpoints**: `status()`, `delete()`, `accountInfo()`, `accessToken()`, `resendCallback()`, `fraudSignals()` and `downloadProof()`.
 - **`ShuftiProResult`**: `accepted()`, `declined()`, `pending()`, `result()`, `data()`, `additionalData()`, `declinedReason()`, `declinedCodes()`, `verificationUrl()`, `error()`, `raw`, and `toKycResponse()` for `Kyc::updateStatusFromResponse()`.
@@ -26,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Three tests in `ShuftiProApiServiceTest` faked `api.shuftipro.com/*`, which does not match the bare base URL, so they called the real API and failed. They now fake every request and block stray ones.
 
 ### Not yet confirmed against the live API
+
+No new method has been called against the live API yet; all are built from ShuftiPro's documentation. Two parts also go beyond what the documentation states:
 
 - `aml: true` on `verifyId()` and `verifyIdWithFace()` (AML from the document's own data in an offsite request).
 - The endpoint and response shape of `screenWallet()`.

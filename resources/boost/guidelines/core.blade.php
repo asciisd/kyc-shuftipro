@@ -33,7 +33,7 @@ if ($response->hasVerificationUrl()) {
 
 ### Direct API Calls (ShuftiProApi Facade)
 
-Use the facade when the application collects the proofs itself or needs an API operation outside the hosted journey. Images are an uploaded file, a file path or a `data:` URI. Every call is billed, and the facade saves nothing.
+Use the facade when the application collects the proofs itself or needs an API operation outside the hosted journey. Images are an uploaded file, a file path or a `data:` URI. Every verification call is billed.
 
 @verbatim
 <code-snippet name="Verify an ID through the facade" lang="php">
@@ -47,7 +47,7 @@ if ($result->accepted()) {
     $reason = $result->declinedReason();
 }
 
-// Save it on the user's KYC record, when wanted.
+// Save a full identity check on the user's KYC record, when wanted.
 Kyc::updateStatusFromResponse($user, $result->toKycResponse());
 </code-snippet>
 @endverbatim
@@ -55,7 +55,9 @@ Kyc::updateStatusFromResponse($user, $result->toKycResponse());
 - Read results from `ShuftiProResult`, not from `ShuftiProResponse::$success` (false for `verification.accepted`).
 - Never log a service array or the options: they hold identity images and personal data.
 - A selfie the application captured is not a live capture; use the hosted journey when liveness matters.
-- `aml: true` on an ID check and `screenWallet()` are not yet confirmed against the live API.
+- A string image argument that does not start with `data:` is read from disk: never pass a user-supplied string without checking that prefix.
+- The callback reaches the KYC webhook, which can set a user's KYC status (matched by reference, then email). For AML-only, address or wallet checks pass `'callback_url' => false` and no email, and do not save them with `toKycResponse()`.
+- No facade method has been called against the live API yet; `aml: true` on an ID check and `screenWallet()` also go beyond what the documentation states.
 
 ### Events (from kyc-core)
 

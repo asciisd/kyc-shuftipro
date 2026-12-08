@@ -132,7 +132,7 @@ class ShuftiProApiService
      * @param  array<string, array<string, mixed>>  $services  Shufti Pro service objects keyed by service name,
      *                                                         e.g. ['document' => ['proof' => 'data:image/jpeg;base64,...']]
      * @param  array<string, mixed>  $options  Top-level request parameters: reference, email, country, language,
-     *                                         callback_url, ttl, verification_mode, allow_warnings, ...
+     *                                         callback_url (false to send none), ttl, verification_mode, ...
      */
     public function verify(array $services, array $options = []): ShuftiProResult
     {
@@ -149,8 +149,17 @@ class ShuftiProApiService
         }
 
         $payload = [...$options, ...$services];
-        $payload['reference'] ??= $this->generateReference();
-        $payload['callback_url'] ??= $this->getCallbackUrl();
+        $payload['reference'] = ($options['reference'] ?? '') ?: $this->generateReference();
+
+        // 'callback_url' => false sends none: the callback reaches the KYC webhook, which can
+        // rewrite a user's KYC status from a partial check such as AML alone.
+        $callbackUrl = $options['callback_url'] ?? config('shuftipro.webhook.callback_url');
+
+        if ($callbackUrl) {
+            $payload['callback_url'] = $callbackUrl;
+        } else {
+            unset($payload['callback_url']);
+        }
 
         // Services and options hold identity images and personal data, so only names are logged.
         $this->logActivity('Creating verification request', [
@@ -406,7 +415,10 @@ class ShuftiProApiService
         }
 
         // No Basic auth here: the endpoint takes the access token and nothing else.
-        $response = Http::timeout($this->timeout)->post($proofUrl, ['access_token' => $accessToken ?? $this->accessToken()]);
+        // Redirects are not followed either, so the token cannot be carried to another host.
+        $response = Http::timeout($this->timeout)
+            ->withoutRedirecting()
+            ->post($proofUrl, ['access_token' => $accessToken ?? $this->accessToken()]);
 
         if (! $response->successful()) {
             throw new ShuftiProException('Failed to download proof: HTTP '.$response->status());
@@ -419,7 +431,8 @@ class ShuftiProApiService
      * Turn a proof file into the base64 data URI Shufti Pro expects.
      *
      * @param  SplFileInfo|string  $file  An uploaded file, a file path, or a ready data: URI.
-     *                                    Never pass a path that came from user input.
+     *                                    A string is read from disk unless it starts with data:, so
+     *                                    check that a user-supplied string does before passing it.
      */
     public function encodeProof(SplFileInfo|string $file): string
     {
@@ -428,6 +441,11 @@ class ShuftiProApiService
         }
 
         $path = $file instanceof SplFileInfo ? $file->getPathname() : $file;
+
+        // A long string is image data passed by mistake, so it is never echoed into the message.
+        if (strlen($path) > 255 || str_contains($path, '://')) {
+            throw new ShuftiProException('A proof must be an uploaded file, a file path or a data: URI');
+        }
 
         if (! is_file($path) || ! is_readable($path)) {
             throw new ShuftiProException('Proof file is not readable: '.$path);

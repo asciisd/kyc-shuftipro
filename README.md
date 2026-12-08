@@ -167,7 +167,9 @@ The first nine return a `ShuftiProResult`. Every method throws a `ShuftiProExcep
 -   a file path
 -   a ready data URI (`data:image/jpeg;base64,...`)
 
-The facade builds the base64 itself. Raw file contents are not accepted, and a path must never come from user input. Images are JPG, PNG or PDF up to 16 MB; videos are MP4 or MOV up to 20 MB.
+The facade builds the base64 itself. Raw file contents and bare base64 are not accepted. Images are JPG, PNG or PDF up to 16 MB; videos are MP4 or MOV up to 20 MB.
+
+A string that does not start with `data:` is read from the server's disk as a file path. So never pass a string a user sent unless you have checked it starts with `data:`; otherwise a user could name a server file and have it uploaded to ShuftiPro. Uploaded files (`$request->file(...)`) are always safe.
 
 #### Options and settings
 
@@ -179,7 +181,7 @@ ShuftiProApi::verifyId($front, $back, options: [
     'email'        => $user->email,                   // sent only when given
     'country'      => 'EG',
     'language'     => 'ar',
-    'callback_url' => 'https://example.com/webhook',  // SHUFTIPRO_CALLBACK_URL when left out
+    'callback_url' => 'https://example.com/webhook',  // SHUFTIPRO_CALLBACK_URL when left out; false sends none
     'ttl'          => 90,
 ]);
 ```
@@ -225,7 +227,7 @@ Each service must be an array, and a service may not be named `reference`, `call
 | `$result->error()` | ShuftiPro's error object, when there is one |
 | `$result->raw` | the whole response |
 
-The facade only talks to ShuftiPro. To save the outcome on the user's KYC record:
+The facade itself writes nothing to your database. To save the outcome of a full identity check on the user's KYC record:
 
 ```php
 use Asciisd\KycCore\Facades\Kyc;
@@ -233,12 +235,30 @@ use Asciisd\KycCore\Facades\Kyc;
 Kyc::updateStatusFromResponse($user, $result->toKycResponse());
 ```
 
+Do that only for a check that should decide the user's KYC status. Saving an AML-only, address-only or wallet result would set the whole KYC record from it: a declined AML check would mark a verified user as rejected, and a wallet result (which has no event) would put the record back in progress.
+
+#### The callback can change a user's KYC status
+
+Unless you turn it off, every verification call also sends ShuftiPro your callback URL, and ShuftiPro posts the result to the package's KYC webhook. The webhook looks for a KYC record with that reference, and when it finds none it falls back to the user with the same email. So:
+
+-   **A partial check with `email` in the options can overwrite that user's KYC status**, exactly as saving it by hand would.
+-   **Without an email and with an unknown reference**, the webhook answers 404 and logs the payload.
+
+For AML, address and wallet checks that should not touch the KYC record, send no callback and no email:
+
+```php
+ShuftiProApi::screenAml('Jane', 'Doe', '1990-01-01', options: ['callback_url' => false]);
+```
+
+Keep the callback when you use ongoing AML monitoring, since its updates arrive only by callback.
+
 #### Other endpoints
 
 ```php
 ShuftiProApi::status('kyc-1042')->accepted();
 ShuftiProApi::delete('kyc-1042', 'Customer asked for erasure');
 ShuftiProApi::accountInfo();                                   // name, status, balance, plan usage
+ShuftiProApi::accessToken();                                   // valid for one hour
 ShuftiProApi::resendCallback('kyc-1042', 'verification.accepted');
 ShuftiProApi::fraudSignals('kyc-1042', detailed: true);
 
@@ -246,20 +266,20 @@ ShuftiProApi::fraudSignals('kyc-1042', detailed: true);
 $image = ShuftiProApi::downloadProof($proofUrl);
 ```
 
-`downloadProof()` sends the access token only to an `https` address on `shuftipro.com`, and sends no account credentials.
+`downloadProof()` sends the access token only to an `https` address on `shuftipro.com`, sends no account credentials and follows no redirects.
 
 #### What to know before relying on it
 
--   **Every call is billed** as a real verification, and AML is billed as its own service. That is why `$aml` is off unless you ask for it.
+-   **Every verification call is billed** (the `verify...` and `screen...` methods), and AML is billed as its own service. That is why `$aml` is off unless you ask for it. With `aml: true`, a `background_checks` entry in `$options` is replaced.
 -   **A selfie you capture yourself is not a live capture.** Use the hosted journey when liveness matters.
 -   **ShuftiPro rejects screenshots, photocopies and black-and-white images** unless the document's `verification_instructions` allow them (send those through `verify()`).
--   **The result is delivered twice.** ShuftiPro also posts it to the callback URL, where the webhook saves it. If you save it yourself too, status listeners can run twice, so keep them idempotent.
+-   **The result is delivered twice.** ShuftiPro also posts it to the callback URL (see above). If the webhook saves it and you save it yourself too, status listeners can run twice, so keep them idempotent.
 -   **Timeouts.** Upload and verification share `SHUFTIPRO_TIMEOUT` (30 seconds by default). A timeout throws Laravel's `ConnectionException`, not a `ShuftiProException`; pass your own `reference` so you can match the callback that still arrives.
 -   **Logging.** These calls log only the reference, the service names and the resulting event. The webhook logs the whole callback payload, which holds the data read from the document.
 
 #### Not yet confirmed against the live API
 
-The facade is built from ShuftiPro's documentation. Two parts go beyond what the documentation states and need a real call to confirm:
+No method of the facade has been called against the live API yet: it is built from ShuftiPro's documentation, including the endpoint addresses and parameter names. Run each call you rely on once with real keys before shipping it. Two parts also go beyond what the documentation states:
 
 -   **`aml: true` on an ID check** sends the AML check with an empty name and date of birth, for ShuftiPro to take from the document. The documentation describes this for the hosted flow only. If ShuftiPro rejects it, call `screenAml()` with the name from `$result->data('document')`.
 -   **`screenWallet()`**: the documentation gives the request body and names no endpoint, so the main one is used. Its sample response has no event and its own shape (`risk_level`, `match_status` and `hits` under `content.data`), so read the outcome from `$result->raw`; `accepted()` and `declined()` answer only if ShuftiPro returns an event. It screens an address against lists and does not prove who owns the wallet.

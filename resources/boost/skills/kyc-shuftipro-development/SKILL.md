@@ -1,6 +1,6 @@
 ---
 name: kyc-shuftipro-development
-description: "Build and integrate ShuftiPro identity verification flows with the asciisd/kyc-shuftipro package. Activates when working with ShuftiProDriver, ShuftiProApiService, ShuftiProWebhookService, ShuftiProDocumentService, ShuftiProTransformer, ShuftiPro journey verification, ShuftiPro webhook handling, ShuftiPro document download, or configuring shuftipro.php."
+description: "Build and integrate ShuftiPro identity verification flows with the asciisd/kyc-shuftipro package. Activates when working with ShuftiProDriver, ShuftiProApiService, ShuftiProWebhookService, ShuftiProDocumentService, ShuftiProTransformer, ShuftiPro journey verification, ShuftiPro webhook handling, ShuftiPro document download, configuring shuftipro.php, or calling the API directly through the ShuftiProApi facade (verifyId, verifyFace, verifyIdWithFace, verifyAddress, screenAml, screenWallet, verify, status, delete, accountInfo) and reading a ShuftiProResult."
 ---
 
 # KYC ShuftiPro Development
@@ -116,7 +116,7 @@ $response = $apiService->createJourneyVerification(
 
 ## ShuftiProApi Facade (Direct API)
 
-`Asciisd\KycShuftiPro\Facades\ShuftiProApi` (alias `ShuftiProApi`) resolves `ShuftiProApiService`. Use it when the application collects the proofs itself or needs an API operation outside the hosted journey. It only talks to ShuftiPro and saves nothing.
+`Asciisd\KycShuftiPro\Facades\ShuftiProApi` (alias `ShuftiProApi`) resolves `ShuftiProApiService`. Use it when the application collects the proofs itself or needs an API operation outside the hosted journey. It writes nothing to the database itself, but its callback does (see the rules).
 
 ```php
 $result = ShuftiProApi::verifyId($front, $back, aml: true, options: ['country' => 'EG']);
@@ -144,18 +144,21 @@ Kyc::updateStatusFromResponse($user, $result->toKycResponse());   // save it, wh
 
 Rules:
 
-- **Images** are an `SplFileInfo` (an `UploadedFile`), a file path or a `data:` URI. Never raw bytes, and never a path taken from user input.
+- **Images** are an `SplFileInfo` (an `UploadedFile`), a file path or a `data:` URI. Never raw bytes or bare base64. A string not starting with `data:` is read from disk, so check that a user-supplied string starts with `data:` before passing it, or a user can have a server file uploaded.
+- **The callback reaches the KYC webhook**, which resolves the record by reference and then by email, and sets the user's KYC status from the event. A partial check (AML, address, wallet) with `email` in the options can therefore mark a verified user rejected. For those, pass `'callback_url' => false` and no email, unless ongoing AML monitoring is on.
+- **`toKycResponse()` is for full identity checks only.** Saving an AML-only or wallet result sets the whole KYC record from it (a wallet result has no event and maps to in progress).
 - **`$options`** are top-level request parameters (`reference`, `email`, `country`, `language`, `callback_url`, `ttl`, ...). **`$settings`** are merged into `background_checks` (`filters`, `match_score`, `ongoing`, ...).
 - **A new ShuftiPro product** goes through `verify()` first. Add a named method only once its request and response are confirmed.
 - **`verify()` rejects** an empty service list, a service that is not an array, and a service named `reference`, `callback_url`, `redirect_url`, `email`, `country` or `language`. Keep that check: it stops a caller's array from replacing the callback or reference.
 - **Read results from `ShuftiProResult`** (`accepted()`, `declined()`, `pending()`, `data()`, `declinedReason()`, `raw`). `ShuftiProResponse::$success` is false for `verification.accepted`; do not use it for new code.
 - **Logging**: these calls log only the reference, the service names and the resulting event. Never log a service array or `$options`. The webhook still logs the whole callback payload.
-- **`downloadProof()`** sends the access token only to an `https` address on `shuftipro.com` and sends no Basic auth. Keep both: proof URLs arrive in payloads.
-- **Every call is billed**; `$aml` is off by default because AML is billed separately.
+- **`downloadProof()`** sends the access token only to an `https` address on `shuftipro.com`, sends no Basic auth and follows no redirects. Keep all three: proof URLs arrive in payloads.
+- **`encodeProof()` never echoes a long string** in its exception, because a string that is not a path is usually image data.
+- **Every verification call is billed** (`verify...`, `screen...`); `$aml` is off by default because AML is billed separately.
 - **The callback saves the result too**, so if the caller also saves it, status listeners can run twice; keep them idempotent.
 - **A timeout throws Laravel's `ConnectionException`**, not `ShuftiProException`. Pass a `reference` so the callback can still be matched.
 - **A selfie the application captured is not a live capture.** Use the hosted journey when liveness matters.
-- **Unconfirmed against the live API**: `aml: true` on an ID check (empty name and date of birth, for ShuftiPro to read from the document) and `screenWallet()` (endpoint assumed; its sample response has no `event`, so read `$result->raw`).
+- **No facade method has been called against the live API yet**; endpoint addresses and parameter names come from the documentation. Two parts also go beyond it: `aml: true` on an ID check (empty name and date of birth, for ShuftiPro to read from the document) and `screenWallet()` (endpoint assumed; its sample response has no `event`, so read `$result->raw`).
 
 ### Offsite Verification Through the Driver
 

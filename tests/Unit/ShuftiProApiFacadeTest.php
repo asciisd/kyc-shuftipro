@@ -85,9 +85,42 @@ it('refuses a request with no service or with an invalid one', function (array $
     Http::assertNothingSent();
 })->with([
     'no service' => [[], ''],
-    'reserved key passed as a service' => [['callback_url' => ['https://evil.example']], 'callback_url'],
+    'reference passed as a service' => [['reference' => ['x']], 'reference'],
+    'callback_url passed as a service' => [['callback_url' => ['https://evil.example']], 'callback_url'],
+    'redirect_url passed as a service' => [['redirect_url' => ['x']], 'redirect_url'],
+    'email passed as a service' => [['email' => ['x']], 'email'],
+    'country passed as a service' => [['country' => ['x']], 'country'],
+    'language passed as a service' => [['language' => ['x']], 'language'],
     'service that is not an array' => [['face' => 'x'], 'face'],
+    'service without a name' => [[['proof' => 'x']], '0'],
 ]);
+
+it('sends no callback link when the caller turns it off or none is configured', function (mixed $option, mixed $configured) {
+    Config::set('shuftipro.webhook.callback_url', $configured);
+    fakeShufti();
+
+    (new ShuftiProApiService)->verify(['face' => ['proof' => SELFIE]], $option === 'absent' ? [] : ['callback_url' => $option]);
+
+    expect(sentBody())->not->toHaveKey('callback_url');
+})->with([
+    'turned off' => [false, 'https://test.example.com/callback'],
+    'empty string' => ['', null],
+    'nothing configured' => ['absent', null],
+]);
+
+it('generates a reference when the caller passes an empty one', function () {
+    fakeShufti();
+
+    ShuftiProApi::verify(['face' => ['proof' => SELFIE]], ['reference' => '']);
+
+    expect(sentBody()['reference'])->toStartWith('SP_');
+});
+
+it('throws when Shufti Pro rejects a verification', function () {
+    fakeShufti(['event' => 'request.invalid'], 400);
+
+    ShuftiProApi::verifyFace(SELFIE);
+})->throws(ShuftiProException::class, 'Failed to create verification request: HTTP 400');
 
 it('throws when Shufti Pro answers with an empty body', function () {
     Http::fake(['*' => Http::response('', 200)]);
@@ -140,6 +173,22 @@ it('turns a file into a base64 data URI', function () {
 it('leaves a ready data URI as it is', function () {
     expect(ShuftiProApi::encodeProof(FRONT))->toBe(FRONT);
 });
+
+it('never repeats image data in the error when a proof is not a path', function (string $proof) {
+    Http::fake();
+
+    expect(fn () => ShuftiProApi::verifyFace($proof))
+        ->toThrow(function (ShuftiProException $e) use ($proof) {
+            expect($e->getMessage())->toBe('A proof must be an uploaded file, a file path or a data: URI')
+                ->not->toContain(substr($proof, 0, 40));
+        });
+
+    Http::assertNothingSent();
+})->with([
+    'bare base64 image' => [str_repeat('iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB', 20)],
+    'stream wrapper' => ['file:///etc/hostname'],
+    'remote address' => ['https://example.com/selfie.jpg'],
+]);
 
 it('refuses a proof file it cannot read and sends nothing', function () {
     Http::fake();
@@ -236,6 +285,14 @@ it('screens a person against AML lists', function () {
     ])->and(sentBody())->not->toHaveKey('is_crypto_request');
 });
 
+it('always marks a wallet screening as a crypto request', function () {
+    fakeShufti();
+
+    ShuftiProApi::screenWallet('0xabc', options: ['is_crypto_request' => '0']);
+
+    expect(sentBody()['is_crypto_request'])->toBe('1');
+});
+
 it('screens a person by first name alone', function () {
     fakeShufti();
 
@@ -258,6 +315,7 @@ it('screens a crypto wallet and hands back whatever Shufti Pro returns', functio
             'name' => ['full_name' => '0x1a2b3c4d5e6f7890abcdef1234567890abcdef12'],
         ])
         ->and($result->raw)->toBe($cryptoShaped)
+        ->and($result->toKycResponse()->event)->toBe('unknown')
         ->and($result->accepted())->toBeFalse()
         ->and($result->declined())->toBeFalse();
 });
@@ -313,7 +371,7 @@ it('throws when no access token comes back', function () {
     fakeShufti([]);
 
     ShuftiProApi::accessToken();
-})->throws(ShuftiProException::class);
+})->throws(ShuftiProException::class, 'none in the response');
 
 it('asks Shufti Pro to send a callback again', function () {
     fakeShufti(['reference' => 'ref-9', 'event' => 'verification.accepted', 'status' => 'scheduled']);
@@ -336,8 +394,12 @@ it('gets the fraud signals of a verification', function () {
 it('downloads a proof with a token it was given', function () {
     Http::fake(['ns.shuftipro.com/*' => Http::response('IMAGEBYTES', 200)]);
 
-    expect(ShuftiProApi::downloadProof('https://ns.shuftipro.com/api/pea/abc', 'TOKEN123'))->toBe('IMAGEBYTES')
-        ->and(sentBody())->toBe(['access_token' => 'TOKEN123']);
+    expect(ShuftiProApi::downloadProof('https://ns.shuftipro.com/api/pea/abc', 'TOKEN123'))->toBe('IMAGEBYTES');
+
+    // The token goes in the JSON body of a POST, never in the address.
+    Http::assertSent(fn ($request) => $request->method() === 'POST'
+        && $request->url() === 'https://ns.shuftipro.com/api/pea/abc'
+        && json_decode($request->body(), true) === ['access_token' => 'TOKEN123']);
 });
 
 it('fetches a token first when downloading a proof without one', function () {

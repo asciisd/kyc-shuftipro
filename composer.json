@@ -1,6 +1,6 @@
 {
     "name": "asciisd/kyc-shuftipro",
-    "version": "1.8.1",
+    "version": "1.9.0",
     "description": "ShuftiPro driver for KYC (Know Your Customer) verification",
     "type": "library",
     "license": "MIT",
@@ -40,7 +40,10 @@
         "laravel": {
             "providers": [
                 "Asciisd\\KycShuftiPro\\Providers\\ShuftiProServiceProvider"
-            ]
+            ],
+            "aliases": {
+                "ShuftiProApi": "Asciisd\\KycShuftiPro\\Facades\\ShuftiProApi"
+            }
         }
     },
     "minimum-stability": "stable",

@@ -7,6 +7,8 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
 
 beforeEach(function () {
+    Http::preventStrayRequests();
+
     Config::set('shuftipro.api.client_id', 'test-client-id');
     Config::set('shuftipro.api.secret_key', 'test-secret-key');
     Config::set('shuftipro.api.base_url', 'https://api.shuftipro.com');
@@ -16,7 +18,7 @@ beforeEach(function () {
 
 it('includes reference parameter in redirect URL when creating verification', function () {
     Http::fake([
-        'api.shuftipro.com/*' => Http::response([
+        '*' => Http::response([
             'reference' => 'test-ref-123',
             'event' => 'request.pending',
             'verification_url' => 'https://shuftipro.com/verify/test-ref-123',
@@ -50,7 +52,7 @@ it('handles redirect URL with existing query parameters', function () {
     Config::set('shuftipro.webhook.redirect_url', 'https://caveofx.test/kyc/verification/complete?source=app');
 
     Http::fake([
-        'api.shuftipro.com/*' => Http::response([
+        '*' => Http::response([
             'reference' => 'test-ref-456',
             'event' => 'request.pending',
             'verification_url' => 'https://shuftipro.com/verify/test-ref-456',
@@ -130,7 +132,7 @@ it('throws exception when external environment retrieval fails', function () {
 
 it('uses custom redirect URL from request when provided', function () {
     Http::fake([
-        'api.shuftipro.com/*' => Http::response([
+        '*' => Http::response([
             'reference' => 'test-ref-789',
             'event' => 'request.pending',
             'verification_url' => 'https://shuftipro.com/verify/test-ref-789',
